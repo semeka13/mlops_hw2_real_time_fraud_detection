@@ -81,8 +81,50 @@ services:
       KAFKA_TRANSACTIONS_TOPIC: "transactions"
       KAFKA_SCORING_TOPIC: "scoring"
     depends_on:
-      - kafka
-      - kafka-setup
+      kafka:
+        condition: service_healthy
+      kafka-setup:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:15-alpine
+    networks:
+      - ml-scorer
+    environment:
+      POSTGRES_DB: fraud_detection
+      POSTGRES_USER: fraud_user
+      POSTGRES_PASSWORD: fraud_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fraud_user -d fraud_detection"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db_writer:
+    build: ./db_writer
+    networks:
+      - ml-scorer
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      KAFKA_SCORING_TOPIC: "scoring"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_NAME: "fraud_detection"
+      DB_USER: "fraud_user"
+      DB_PASSWORD: "fraud_password"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-setup:
+        condition: service_completed_successfully
+    restart: on-failure
 
   interface:
     build: ./interface
@@ -91,8 +133,14 @@ services:
     environment:
       KAFKA_BROKERS: "kafka:9092"  # Используем внутренний адрес Kafka
       KAFKA_TOPIC: "transactions"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_NAME: "fraud_detection"
+      DB_USER: "fraud_user"
+      DB_PASSWORD: "fraud_password"
     depends_on:
       - kafka
+      - postgres
     ports:
       - "8501:8501"
 
@@ -100,3 +148,6 @@ networks:
   ml-scorer:
     name: ml-scorer
     driver: bridge
+
+volumes:
+  postgres_data:
